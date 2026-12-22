@@ -7,17 +7,15 @@ mod internal_pages;
 mod storage;
 mod tabs;
 
-use std::borrow::Cow;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Fullscreen, Window, WindowBuilder};
-use wry::http::{header::CONTENT_TYPE, Response};
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
@@ -104,6 +102,7 @@ const CONTENT_SHORTCUTS_SCRIPT: &str = r#"
 enum UserEvent {
     Ipc(ChromeCommand),
     OpenUrlInNewTab(String),
+    NavigateInternal(TabId, String),
     TitleChanged(TabId, String),
     UrlChanged(TabId, String),
 }
@@ -234,7 +233,16 @@ fn main() {
         .expect("Failed to create main browser window");
 
     let mut web_context = WebContext::new(Some(storage.webview_data_dir()));
-    let chrome_webview = build_chrome_webview(&window, &mut web_context, proxy.clone());
+    let ext_dirs = extensions::enabled_extension_paths(&shared.lock().unwrap().extensions);
+    let browser_args = settings.build_webview2_args(&ext_dirs);
+    let initial_chrome_rect = compute_chrome_rect(&window, &shared);
+    let chrome_webview = build_chrome_webview(
+        &window,
+        &mut web_context,
+        initial_chrome_rect,
+        &browser_args,
+        proxy.clone(),
+    );
 
     let mut tab_manager = TabManager::new();
     let mut last_tick = Instant::now();
@@ -255,6 +263,7 @@ fn main() {
             id,
             &shared,
             &adblock_engine,
+            &browser_args,
             proxy.clone(),
         );
     } else if !session.tabs.is_empty() {
@@ -279,6 +288,7 @@ fn main() {
             active_id,
             &shared,
             &adblock_engine,
+            &browser_args,
             proxy.clone(),
         );
     } else {
@@ -292,6 +302,7 @@ fn main() {
             id,
             &shared,
             &adblock_engine,
+            &browser_args,
             proxy.clone(),
         );
     }
@@ -334,6 +345,7 @@ fn main() {
                         id,
                         &shared,
                         &adblock_engine,
+                        &browser_args,
                         proxy.clone(),
                     );
                 }
@@ -343,7 +355,7 @@ fn main() {
 
         match event {
             Event::WindowEvent {
-                event: WindowEvent::Resized(_),
+                event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
                 ..
             } => {
                 layout_webviews(&window, &chrome_webview, &tab_manager, &shared);
@@ -374,14 +386,28 @@ fn main() {
                         id,
                         &shared,
                         &adblock_engine,
+                        &browser_args,
                         proxy.clone(),
                     );
                     layout_webviews(&window, &chrome_webview, &tab_manager, &shared);
                     sync_chrome_ui(&chrome_webview, &tab_manager, &shared, is_private);
                 }
+                UserEvent::NavigateInternal(tab_id, url) => {
+                    let html = render_surge_url(&url, &shared, &adblock_engine);
+                    if let Some(t) = tab_manager.find_mut(tab_id) {
+                        t.url = url.clone();
+                        t.title = surge_page_title(&url);
+                        if let Some(wv) = &t.webview {
+                            let _ = wv.load_html(&html);
+                        }
+                    }
+                    sync_chrome_ui(&chrome_webview, &tab_manager, &shared, is_private);
+                }
                 UserEvent::TitleChanged(tab_id, title) => {
                     if let Some(t) = tab_manager.find_mut(tab_id) {
-                        t.title = title;
+                        if !title.is_empty() {
+                            t.title = title;
+                        }
                     }
                     sync_chrome_ui(&chrome_webview, &tab_manager, &shared, is_private);
                 }
@@ -420,6 +446,7 @@ fn main() {
                         &mut tab_manager,
                         &shared,
                         &adblock_engine,
+                        &browser_args,
                         &storage,
                         &proxy,
                         is_private,
@@ -440,6 +467,7 @@ fn handle_chrome_command(
     tab_manager: &mut TabManager,
     shared: &Arc<Mutex<SharedState>>,
     adblock_engine: &Arc<AdblockEngine>,
+    browser_args: &str,
     storage: &Storage,
     proxy: &EventLoopProxy<UserEvent>,
     is_private: bool,
@@ -452,7 +480,16 @@ fn handle_chrome_command(
                 st.settings.resolve_omnibox(&input)
             };
             if let Some(active_id) = tab_manager.active_id {
-                if let Some(t) = tab_manager.find_mut(active_id) {
+                if resolved.starts_with("surge://") {
+                    let html = render_surge_url(&resolved, shared, adblock_engine);
+                    if let Some(t) = tab_manager.find_mut(active_id) {
+                        t.url = resolved.clone();
+                        t.title = surge_page_title(&resolved);
+                        if let Some(wv) = &t.webview {
+                            let _ = wv.load_html(&html);
+                        }
+                    }
+                } else if let Some(t) = tab_manager.find_mut(active_id) {
                     t.url = resolved.clone();
                     if let Some(wv) = &t.webview {
                         let _ = wv.load_url(&resolved);
@@ -477,6 +514,7 @@ fn handle_chrome_command(
                 id,
                 shared,
                 adblock_engine,
+                browser_args,
                 proxy.clone(),
             );
             layout_webviews(window, chrome_webview, tab_manager, shared);
@@ -490,6 +528,7 @@ fn handle_chrome_command(
                 id,
                 shared,
                 adblock_engine,
+                browser_args,
                 proxy.clone(),
             );
             layout_webviews(window, chrome_webview, tab_manager, shared);
@@ -509,6 +548,7 @@ fn handle_chrome_command(
                     id,
                     shared,
                     adblock_engine,
+                    browser_args,
                     proxy.clone(),
                 );
                 layout_webviews(window, chrome_webview, tab_manager, shared);
@@ -535,6 +575,7 @@ fn handle_chrome_command(
                     next_id,
                     shared,
                     adblock_engine,
+                    browser_args,
                     proxy.clone(),
                 );
                 layout_webviews(window, chrome_webview, tab_manager, shared);
@@ -553,6 +594,7 @@ fn handle_chrome_command(
                     new_id,
                     shared,
                     adblock_engine,
+                    browser_args,
                     proxy.clone(),
                 );
             } else if let Some(active_id) = tab_manager.active_id {
@@ -563,6 +605,7 @@ fn handle_chrome_command(
                     active_id,
                     shared,
                     adblock_engine,
+                    browser_args,
                     proxy.clone(),
                 );
             }
@@ -578,6 +621,7 @@ fn handle_chrome_command(
                     tab_manager,
                     shared,
                     adblock_engine,
+                    browser_args,
                     storage,
                     proxy,
                     is_private,
@@ -603,6 +647,7 @@ fn handle_chrome_command(
                     id,
                     shared,
                     adblock_engine,
+                    browser_args,
                     proxy.clone(),
                 );
                 layout_webviews(window, chrome_webview, tab_manager, shared);
@@ -743,22 +788,77 @@ fn handle_chrome_command(
     sync_chrome_ui(chrome_webview, tab_manager, shared, is_private);
 }
 
+fn surge_page_title(url: &str) -> String {
+    let host = url
+        .strip_prefix("surge://")
+        .unwrap_or("home")
+        .split('/')
+        .next()
+        .unwrap_or("home");
+    match host {
+        "history" | "riwayat" => "Riwayat".into(),
+        "bookmarks" | "bookmark" => "Bookmark".into(),
+        "settings" | "pengaturan" => "Pengaturan".into(),
+        "memory" => "Memori".into(),
+        "downloads" | "unduhan" => "Unduhan".into(),
+        "extensions" | "ekstensi" => "Ekstensi".into(),
+        _ => "Tab baru".into(),
+    }
+}
+
+fn render_surge_url(
+    url: &str,
+    shared: &Arc<Mutex<SharedState>>,
+    adblock_engine: &Arc<AdblockEngine>,
+) -> String {
+    let host = url
+        .strip_prefix("surge://")
+        .unwrap_or("home")
+        .split('/')
+        .next()
+        .unwrap_or("home");
+    let st = shared.lock().unwrap();
+    internal_pages::render_internal_page(
+        host,
+        &st.settings,
+        &st.bookmarks,
+        &st.history,
+        &st.downloads,
+        &st.extensions,
+        adblock_engine.custom_list_count(),
+        st.app_mem_mb,
+        st.total_tabs,
+        st.sleeping_tabs,
+    )
+}
+
 fn build_chrome_webview(
     window: &Window,
     web_context: &mut WebContext,
+    bounds: Rect,
+    browser_args: &str,
     proxy: EventLoopProxy<UserEvent>,
 ) -> WebView {
     let html = CHROME_HTML
         .replace("/*__CSS__*/", CHROME_CSS)
         .replace("/*__JS__*/", CHROME_JS);
 
-    WebViewBuilder::with_web_context(web_context)
+    let mut builder = WebViewBuilder::with_web_context(web_context)
+        .with_bounds(bounds)
+        .with_background_color((11, 18, 32, 255))
         .with_html(html)
         .with_ipc_handler(move |req| {
             if let Ok(cmd) = serde_json::from_str::<ChromeCommand>(req.body()) {
                 let _ = proxy.send_event(UserEvent::Ipc(cmd));
             }
-        })
+        });
+
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.with_additional_browser_args(browser_args);
+    }
+
+    builder
         .build_as_child(window)
         .expect("Failed to create Chrome UI WebView")
 }
@@ -771,6 +871,7 @@ fn ensure_tab_webview(
     tab_id: TabId,
     shared: &Arc<Mutex<SharedState>>,
     adblock_engine: &Arc<AdblockEngine>,
+    browser_args: &str,
     proxy: EventLoopProxy<UserEvent>,
 ) {
     let needs_create = tab_manager
@@ -781,22 +882,16 @@ fn ensure_tab_webview(
         return;
     }
 
-    let (url, adblock_enabled, browser_args) = {
+    let (url, adblock_enabled) = {
         let st = shared.lock().unwrap();
         let tab_url = tab_manager
             .find_mut(tab_id)
             .map(|t| t.url.clone())
             .unwrap_or_else(|| st.settings.home_url.clone());
-        let ext_dirs = extensions::enabled_extension_paths(&st.extensions);
-        (
-            tab_url,
-            st.settings.adblock,
-            st.settings.build_webview2_args(&ext_dirs),
-        )
+        (tab_url, st.settings.adblock)
     };
 
-    let shared_for_proto = Arc::clone(shared);
-    let adblock_for_proto = Arc::clone(adblock_engine);
+    let content_rect = compute_content_rect(window, shared);
     let adblock_for_nav = Arc::clone(adblock_engine);
     let proxy_title = proxy.clone();
     let proxy_nav = proxy.clone();
@@ -804,43 +899,22 @@ fn ensure_tab_webview(
     let proxy_ipc = proxy.clone();
 
     let mut builder = WebViewBuilder::with_web_context(web_context)
-        .with_url(&url)
+        .with_bounds(content_rect)
+        .with_background_color((11, 18, 32, 255))
         .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
         .with_ipc_handler(move |req| {
             if let Ok(cmd) = serde_json::from_str::<ChromeCommand>(req.body()) {
                 let _ = proxy_ipc.send_event(UserEvent::Ipc(cmd));
             }
         })
-        .with_custom_protocol("surge".into(), move |_wv_id, request| {
-            let uri = request.uri().to_string();
-            let host = uri
-                .strip_prefix("surge://")
-                .unwrap_or("home")
-                .split('/')
-                .next()
-                .unwrap_or("home");
-            let st = shared_for_proto.lock().unwrap();
-            let html = internal_pages::render_internal_page(
-                host,
-                &st.settings,
-                &st.bookmarks,
-                &st.history,
-                &st.downloads,
-                &st.extensions,
-                adblock_for_proto.custom_list_count(),
-                st.app_mem_mb,
-                st.total_tabs,
-                st.sleeping_tabs,
-            );
-            Response::builder()
-                .header(CONTENT_TYPE, "text/html; charset=utf-8")
-                .body(Cow::Owned(html.into_bytes()))
-                .unwrap()
-        })
         .with_document_title_changed_handler(move |title| {
             let _ = proxy_title.send_event(UserEvent::TitleChanged(tab_id, title));
         })
         .with_navigation_handler(move |nav_url: String| {
+            if nav_url.starts_with("surge://") {
+                let _ = proxy_nav.send_event(UserEvent::NavigateInternal(tab_id, nav_url));
+                return false;
+            }
             if adblock_enabled && adblock_for_nav.should_block(&nav_url, &nav_url, "document") {
                 return false;
             }
@@ -852,6 +926,13 @@ fn ensure_tab_webview(
             false
         });
 
+    if url.starts_with("surge://") {
+        let html = render_surge_url(&url, shared, adblock_engine);
+        builder = builder.with_html(html);
+    } else {
+        builder = builder.with_url(&url);
+    }
+
     if adblock_enabled {
         builder = builder.with_initialization_script(adblock::ADBLOCK_INIT_SCRIPT);
     }
@@ -861,7 +942,7 @@ fn ensure_tab_webview(
         // Enable native Chrome/Edge accelerators (Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+F, Ctrl+P, F5, Alt+Left/Right)
         builder = builder
             .with_browser_accelerator_keys(true)
-            .with_additional_browser_args(&browser_args);
+            .with_additional_browser_args(browser_args);
     }
 
     if let Ok(wv) = builder.build_as_child(window) {
@@ -874,38 +955,60 @@ fn ensure_tab_webview(
     }
 }
 
+fn compute_offsets_px(window: &Window, shared: &Arc<Mutex<SharedState>>) -> (i32, i32, bool) {
+    let scale = window.scale_factor();
+    let (side_tabs, bookmark_bar) = {
+        let st = shared.lock().unwrap();
+        (st.settings.side_tabs, st.settings.bookmark_bar)
+    };
+    let top_logical = if side_tabs {
+        48.0 + if bookmark_bar { BOOKMARK_BAR_HEIGHT } else { 0.0 }
+    } else {
+        TOP_CHROME_HEIGHT + if bookmark_bar { BOOKMARK_BAR_HEIGHT } else { 0.0 }
+    };
+    let left_logical = if side_tabs { SIDEBAR_WIDTH } else { 0.0 };
+    (
+        (left_logical * scale).round() as i32,
+        (top_logical * scale).round() as i32,
+        side_tabs,
+    )
+}
+
+fn compute_chrome_rect(window: &Window, shared: &Arc<Mutex<SharedState>>) -> Rect {
+    let phys = window.inner_size();
+    let (_left_px, top_px, side_tabs) = compute_offsets_px(window, shared);
+    let height = if side_tabs {
+        phys.height
+    } else {
+        (top_px as u32).min(phys.height)
+    };
+    Rect {
+        position: PhysicalPosition::new(0, 0).into(),
+        size: PhysicalSize::new(phys.width.max(100), height.max(48)).into(),
+    }
+}
+
+fn compute_content_rect(window: &Window, shared: &Arc<Mutex<SharedState>>) -> Rect {
+    let phys = window.inner_size();
+    let (left_px, top_px, _side_tabs) = compute_offsets_px(window, shared);
+    let w = phys.width.saturating_sub(left_px as u32).max(100);
+    let h = phys.height.saturating_sub(top_px as u32).max(100);
+    Rect {
+        position: PhysicalPosition::new(left_px, top_px).into(),
+        size: PhysicalSize::new(w, h).into(),
+    }
+}
+
 fn layout_webviews(
     window: &Window,
     chrome_webview: &WebView,
     tab_manager: &TabManager,
     shared: &Arc<Mutex<SharedState>>,
 ) {
-    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    let (side_tabs, bookmark_bar) = {
-        let st = shared.lock().unwrap();
-        (st.settings.side_tabs, st.settings.bookmark_bar)
-    };
+    let chrome_rect = compute_chrome_rect(window, shared);
+    let content_rect = compute_content_rect(window, shared);
 
-    let _ = chrome_webview.set_bounds(Rect {
-        position: LogicalPosition::new(0.0, 0.0).into(),
-        size: LogicalSize::new(size.width, size.height).into(),
-    });
-
-    let top_offset = if side_tabs {
-        48.0 + if bookmark_bar { BOOKMARK_BAR_HEIGHT } else { 0.0 }
-    } else {
-        TOP_CHROME_HEIGHT + if bookmark_bar { BOOKMARK_BAR_HEIGHT } else { 0.0 }
-    };
-    let left_offset = if side_tabs { SIDEBAR_WIDTH } else { 0.0 };
-
-    let content_rect = Rect {
-        position: LogicalPosition::new(left_offset, top_offset).into(),
-        size: LogicalSize::new(
-            (size.width - left_offset).max(100.0),
-            (size.height - top_offset).max(100.0),
-        )
-        .into(),
-    };
+    let _ = chrome_webview.set_bounds(chrome_rect);
 
     for tab in &tab_manager.tabs {
         if let Some(wv) = &tab.webview {
