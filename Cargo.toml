@@ -2,6 +2,8 @@
 name = "surge-browser"
 version = "1.0.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/sansaks-jpg/surge-browser"
 description = "Surge — Ultra-lightweight (<5MB) Rust + WebView2 daily browser with Brave adblock-rust and Chromium MV3 extensions"
 
 [[bin]]
@@ -12,7 +14,7 @@ path = "src/main.rs"
 tao = "0.30"
 wry = { version = "0.47", features = ["devtools"] }
 # Brave's official Rust adblock engine (minimal features for <5MB binary size)
-adblock = { version = "0.9", default-features = false, features = ["embedded-domain-resolver"] }
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 dirs = "5.0"
