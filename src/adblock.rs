@@ -76,10 +76,7 @@ impl AdblockEngine {
         let mut filter_set = FilterSet::new(false);
         let opts = ParseOptions::default();
 
-        filter_set.add_filters(
-            BUILTIN_RULES.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            opts,
-        );
+        filter_set.add_filter_list(BUILTIN_RULES.join("\n"), opts);
 
         let mut loaded_custom_files = 0;
         if let Ok(entries) = fs::read_dir(filters_dir) {
@@ -87,14 +84,14 @@ impl AdblockEngine {
                 let path = entry.path();
                 if path.extension().and_then(|e| e.to_str()) == Some("txt") {
                     if let Ok(content) = fs::read_to_string(&path) {
-                        filter_set.add_filter_list(&content, opts);
+                        filter_set.add_filter_list(content, opts);
                         loaded_custom_files += 1;
                     }
                 }
             }
         }
 
-        let engine = Engine::from_filter_set(filter_set, true);
+        let engine = Engine::new_with_filter_set(filter_set);
         Self {
             engine: Mutex::new(engine),
             loaded_custom_files,
@@ -107,15 +104,16 @@ impl AdblockEngine {
 
     /// Check whether a network request should be blocked by `brave/adblock-rust`.
     pub fn should_block(&self, url: &str, source_url: &str, request_type: &str) -> bool {
-        let Ok(req) = Request::new(url, source_url, request_type) else {
+        let Ok(req) = Request::new(url, source_url, request_type, "GET") else {
             return false;
         };
         let eng = self.engine.lock().unwrap();
         let res = eng.check_network_request(&req);
-        if res.matched {
+        let blocked = res.filter.is_some() && res.exception.is_none();
+        if blocked {
             BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
         }
-        res.matched
+        blocked
     }
 
     /// Generate page-specific cosmetic hiding CSS from `brave/adblock-rust` for a URL.

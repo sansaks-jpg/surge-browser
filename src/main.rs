@@ -752,7 +752,7 @@ fn build_chrome_webview(
         .replace("/*__CSS__*/", CHROME_CSS)
         .replace("/*__JS__*/", CHROME_JS);
 
-    WebViewBuilder::new_with_web_context(web_context)
+    WebViewBuilder::with_web_context(web_context)
         .with_html(html)
         .with_ipc_handler(move |req| {
             if let Ok(cmd) = serde_json::from_str::<ChromeCommand>(req.body()) {
@@ -803,7 +803,7 @@ fn ensure_tab_webview(
     let proxy_newwin = proxy.clone();
     let proxy_ipc = proxy.clone();
 
-    let mut builder = WebViewBuilder::new_with_web_context(web_context)
+    let mut builder = WebViewBuilder::with_web_context(web_context)
         .with_url(&url)
         .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
         .with_ipc_handler(move |req| {
@@ -840,7 +840,7 @@ fn ensure_tab_webview(
         .with_document_title_changed_handler(move |title| {
             let _ = proxy_title.send_event(UserEvent::TitleChanged(tab_id, title));
         })
-        .with_navigation_handler(move |nav_url| {
+        .with_navigation_handler(move |nav_url: String| {
             if adblock_enabled && adblock_for_nav.should_block(&nav_url, &nav_url, "document") {
                 return false;
             }
