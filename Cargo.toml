@@ -1,0 +1,32 @@
+[package]
+name = "surge-browser"
+version = "1.0.0"
+edition = "2021"
+description = "Surge — Ultra-lightweight (<5MB) Rust + WebView2 daily browser with Brave adblock-rust and Chromium MV3 extensions"
+
+[[bin]]
+name = "surge"
+path = "src/main.rs"
+
+[dependencies]
+tao = "0.30"
+wry = { version = "0.47", features = ["devtools"] }
+# Brave's official Rust adblock engine (minimal features for <5MB binary size)
+adblock = { version = "0.9", default-features = false, features = ["embedded-domain-resolver"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dirs = "5.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[build-dependencies]
+winres = "0.1"
+
+# Aggressive size optimization to keep the final .exe strictly under 5 MB
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,30 @@
+name: Build Windows Release (<5MB)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binary
+        run: cargo build --release
+      - name: Verify binary size is under 5 MB
+        shell: pwsh
+        run: |
+          $exe = Get-Item "target\release\surge.exe"
+          $mb = [math]::Round($exe.Length / 1MB, 2)
+          Write-Host "Binary size: $mb MB ($($exe.Length) bytes)"
+          if ($exe.Length -ge 5242880) {
+            Write-Error "Binary exceeded 5 MB limit ($mb MB)!"
+            exit 1
+          }
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: surge-browser-win64
+          path: target/release/surge.exe

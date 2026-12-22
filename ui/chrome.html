@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Surge Chrome</title>
+  <style>/*__CSS__*/</style>
+</head>
+<body class="dark">
+  <div id="app">
+    <!-- Top tab strip (hidden when side_tabs is enabled) -->
+    <header id="tab-strip" class="tab-strip">
+      <div id="tabs-top" class="tabs-list"></div>
+      <div class="tab-actions">
+        <button id="btn-new-tab" class="icon-btn" title="Tab baru (Ctrl+T)">+</button>
+        <button id="btn-new-ember" class="icon-btn ember" title="Tab Bara / Ember Tab (Ctrl+Shift+E)">&#128293;</button>
+      </div>
+    </header>
+
+    <!-- Main navigation / address bar -->
+    <div id="toolbar" class="toolbar">
+      <div class="nav-group">
+        <button id="btn-side-tabs" class="icon-btn" title="Toggle Side Tabs">&#9776;</button>
+        <button id="btn-back" class="icon-btn" title="Kembali">&#8592;</button>
+        <button id="btn-forward" class="icon-btn" title="Maju">&#8594;</button>
+        <button id="btn-reload" class="icon-btn" title="Muat ulang (F5)">&#8635;</button>
+        <button id="btn-home" class="icon-btn" title="Home (Alt+Home)">&#8962;</button>
+      </div>
+
+      <form id="omnibox-form" class="omnibox-wrap">
+        <input id="omnibox" type="text" spellcheck="false" autocomplete="off"
+               placeholder="Cari di web atau ketik alamat..." />
+        <button type="button" id="btn-bookmark" class="star-btn" title="Bookmark halaman (Ctrl+D)">&#9734;</button>
+      </form>
+
+      <div class="tools-group">
+        <button id="btn-adblock" class="pill-btn" title="Toggle Adblock">AdBlock: <span id="blocked-num">0</span></button>
+        <button id="btn-sleep" class="pill-btn" title="Padamkan tab lain (hemat RAM)"><span id="mem-mb">0</span> MB &#128164;</button>
+        <button id="btn-pip" class="icon-btn" title="Picture-in-Picture video">&#128250;</button>
+        <button id="btn-theme" class="icon-btn" title="Ganti tema Gelap/Terang">&#9680;</button>
+        <button id="btn-settings" class="icon-btn" title="Pengaturan">&#9881;</button>
+      </div>
+    </div>
+
+    <!-- Optional Bookmarks Bar -->
+    <div id="bookmark-bar" class="bookmark-bar"></div>
+
+    <!-- Optional Vertical Sidebar (visible when side_tabs is enabled) -->
+    <aside id="sidebar" class="sidebar hidden">
+      <div class="sidebar-head">
+        <span class="brand">Surge</span>
+        <div>
+          <button id="btn-side-new" class="icon-btn" title="Tab baru">+</button>
+          <button id="btn-side-ember" class="icon-btn ember" title="Tab Bara">&#128293;</button>
+        </div>
+      </div>
+      <div id="tabs-side" class="tabs-side"></div>
+      <div class="sidebar-foot">
+        <button class="foot-btn" data-nav="surge://history">Riwayat</button>
+        <button class="foot-btn" data-nav="surge://bookmarks">Bookmark</button>
+        <button class="foot-btn" data-nav="surge://memory">Memori</button>
+        <button class="foot-btn" data-nav="surge://settings">Pengaturan</button>
+      </div>
+    </aside>
+  </div>
+
+  <script>/*__JS__*/</script>
+</body>
+</html>
